@@ -468,3 +468,17 @@ h1 { margin: 0; font-size: 20px; letter-spacing: .02em; }
 @media (min-width: 1024px) {
   .board { max-width: none; padding: 0 24px; }
 }
+
+
+/* Gemini バッジ */
+.a-gemini .dot { background: #8ab4f8; }
+.a-gemini { color: #8ab4f8; }
+/* 本文中の @メンション */
+.mention-inline { color: #8ab4f8; font-weight: 600; }
+/* 過去メモ読み込みボタン */
+.load-older-btn {
+  display: block; margin: 0.5rem auto; padding: 0.35rem 0.9rem;
+  border: 1px solid var(--line, #333); border-radius: 999px;
+  background: transparent; color: inherit; cursor: pointer; font-size: 0.8rem;
+}
+.load-older-btn:disabled { opacity: 0.5; cursor: default; }

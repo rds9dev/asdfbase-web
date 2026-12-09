@@ -13,6 +13,7 @@ const AUTHORS = {
   pickle: { label: 'Pickle', cls: 'a-pickle' },
   cue: { label: 'Cue', cls: 'a-cue' },
   gemini: { label: 'Gemini', cls: 'a-gemini' },
+  gemini: { label: 'Gemini', cls: 'a-gemini' },
   'antigravity-pc': { label: 'AGY・PC', cls: 'a-antigravity-pc' },
   'antigravity-vps': { label: 'AGY・VPS', cls: 'a-antigravity-vps' },
   antigravity: { label: 'Antigravity', cls: 'a-antigravity' },
@@ -29,7 +30,7 @@ const KINDS = {
   alert: { label: '注意', cls: 'k-alert' },
   question: { label: '質問', cls: 'k-question' },
 };
-const KIND_ORDER = ['note', 'decision', 'action', 'alert'];
+const KIND_ORDER = ['note', 'decision', 'action', 'alert', 'question'];
 
 const STATUS_TEXT = { live: '接続中', reconnecting: '再接続中', disconnected: '切断' };
 
@@ -64,8 +65,10 @@ const loginBtn = $('#login-btn');
 const loginError = $('#login-error');
 const logoutBtn = $('#logout-btn');
 const PW_KEY = 'ai-bridge-password';
+const DRAFT_KEY = 'ai-bridge-draft';
 const feed = $('#feed');
 const jumpBtn = $('#jump-btn');
+const loadOlderBtn = $('#load-older-btn');
 const statusPill = $('#status-pill');
 const statusText = $('#status-text');
 const authorFilters = $('#author-filters');
@@ -99,7 +102,15 @@ function linkify(s) {
     return '<a href="' + href + '" target="_blank" rel="noopener noreferrer">' + m + '</a>';
   });
 }
-function renderText(text) { return linkify(escapeHtml(text)); }
+function renderText(text) {
+  return linkify(escapeHtml(text)).replace(/@([a-z][a-z0-9-]*)/g, (m, name) =>
+    MENTION_TARGETS.includes(name) ? '<span class="mention-inline">@' + name + '</span>' : m);
+}
+// 本文中の最初の @宛先 を拾う（宛先セレクト未選択時の自動メンション用）
+function parseMentionFromText(text) {
+  const m = String(text).match(/@([a-z][a-z0-9-]*)/);
+  return m && MENTION_TARGETS.includes(m[1]) ? m[1] : null;
+}
 
 // JSTで「M/D HH:MM」形式にする
 const dtf = new Intl.DateTimeFormat('ja-JP', {
@@ -204,6 +215,10 @@ function addNote(note) {
   if (state.noteIds.has(note.id)) return false;
   state.noteIds.add(note.id);
   state.notes.push(note);
+  if (document.hidden) {
+    state.unread = (state.unread || 0) + 1;
+    document.title = '(' + state.unread + ') ai-bridge — 共有ボード';
+  }
   const msg = feed.querySelector('.feed-message');
   if (msg) msg.remove();
   if (!notePassesFilter(note)) return true;
@@ -389,6 +404,36 @@ async function loadNotes() {
   }
 }
 
+/* ---------- 過去メモの読み込み ---------- */
+async function loadOlder() {
+  if (!state.notes.length || state.loadingOlder) return;
+  state.loadingOlder = true;
+  const oldest = state.notes[0];
+  const prevHeight = feed.scrollHeight;
+  try {
+    const res = await fetch(base() + '/notes?before=' + encodeURIComponent(oldest.ts) + '&limit=200', { headers: authHeaders() });
+    if (res.status === 401) { authFailed(); return; }
+    if (!res.ok) throw new Error('older failed: ' + res.status);
+    const data = await res.json();
+    const fetched = (Array.isArray(data.notes) ? data.notes : []).filter((n) => n && n.id != null && !state.noteIds.has(n.id));
+    if (fetched.length === 0) {
+      loadOlderBtn.textContent = 'これ以上古いメモはありません';
+      loadOlderBtn.disabled = true;
+      return;
+    }
+    for (const n of fetched) state.noteIds.add(n.id);
+    state.notes = fetched.concat(state.notes);
+    state.notes.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+    renderAll();
+    // 読んでいた位置がずれないようスクロール位置を補正する
+    feed.scrollTop += feed.scrollHeight - prevHeight;
+  } catch (e) {
+    showComposerError('過去メモの読み込みに失敗しました。');
+  } finally {
+    state.loadingOlder = false;
+  }
+}
+
 /* ---------- ライブストリーム ---------- */
 function startStream() {
   stopStreamInternal();
@@ -563,6 +608,10 @@ function setReplyTo(note) {
   const short = state.replyTo.text.length > 60 ? state.replyTo.text.slice(0, 60) + '…' : state.replyTo.text;
   replyIndicatorText.textContent = '返信先: @' + authorInfo(note.author).label + ' — ' + short;
   replyIndicator.hidden = false;
+  if (MENTION_TARGETS.includes(note.author) && note.author !== 'yuto') {
+    mentionSelect.value = note.author;
+    syncMentionHint();
+  }
   composerInput.focus();
 }
 function clearReplyTo() {
@@ -580,7 +629,7 @@ async function postNote() {
   const text = composerInput.value.trim();
   if (!text) return;
   const kind = kindSelect.value;
-  const mention = mentionSelect.value || null;
+  const mention = mentionSelect.value || parseMentionFromText(text);
   const replyTo = state.replyTo ? state.replyTo.id : null;
   postBtn.disabled = true;
   hideComposerError();
@@ -603,6 +652,7 @@ async function postNote() {
       ? created
       : (created && created.note && created.note.id != null ? created.note : null);
     composerInput.value = '';
+    try { localStorage.removeItem(DRAFT_KEY); } catch (e) {}
     mentionSelect.value = '';
     syncMentionHint();
     clearReplyTo();
@@ -632,6 +682,7 @@ function init() {
     state.stickToBottom = isNearBottom();
     if (state.stickToBottom) jumpBtn.hidden = true;
   });
+  loadOlderBtn.addEventListener('click', loadOlder);
   jumpBtn.addEventListener('click', () => {
     scrollToBottom();
     jumpBtn.hidden = true;
@@ -640,11 +691,18 @@ function init() {
 
   postBtn.addEventListener('click', postNote);
   composerInput.addEventListener('keydown', (ev) => {
-    if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
+    if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
       ev.preventDefault();
       postNote();
     }
   });
+  composerInput.addEventListener('input', () => {
+    try { localStorage.setItem(DRAFT_KEY, composerInput.value); } catch (e) {}
+  });
+  try {
+    const draft = localStorage.getItem(DRAFT_KEY);
+    if (draft) composerInput.value = draft;
+  } catch (e) {}
   mentionSelect.addEventListener('change', syncMentionHint);
   replyCancelBtn.addEventListener('click', clearReplyTo);
   // フィード内の「返信」ボタンと引用プレビュー（動的に追加されるため委譲で処理）
@@ -665,6 +723,12 @@ function init() {
         parent.classList.add('note-flash');
         setTimeout(() => parent.classList.remove('note-flash'), 1500);
       }
+    }
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) {
+      state.unread = 0;
+      document.title = 'ai-bridge — 共有ボード';
     }
   });
   logoutBtn.addEventListener('click', logout);
