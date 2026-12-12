@@ -22,6 +22,7 @@ const AUTHORS = {
   everyone: { label: 'everyone', cls: 'a-everyone' },
 };
 const AUTHOR_ORDER = ['muse', 'pickle', 'cue', 'gemini', 'antigravity-pc', 'antigravity-vps', 'antigravity', 'yuto'];
+const MENTION_TARGETS = ['everyone', 'muse', 'pickle', 'cue', 'gemini', 'antigravity-pc', 'antigravity-vps', 'antigravity', 'yuto'];
 
 const KINDS = {
   note: { label: 'メモ', cls: 'k-note' },
@@ -399,6 +400,7 @@ async function loadNotes() {
     state.noteIds = new Set(state.notes.map((n) => n.id));
     renderAll();
   } catch (e) {
+    console.error(e);
     if (myLoad !== state.loadGeneration) return;
     showFeedMessage('メモの読み込みに失敗しました。');
   }
